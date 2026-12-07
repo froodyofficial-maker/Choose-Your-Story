@@ -1,10 +1,10 @@
 // The story maker: drawing tools, text boxes, pictures, pages and choices.
 import {
   h, $, $$, uid as rid, toast, confirmDialog, alertDialog, clamp, escapeHTML, loadImage, encodeCanvas,
-  PAGE_W as W, PAGE_H as H, FONTS, PAPERS, COLORS,
+  FONTS, PAPERS, COLORS, PAGE_SIZES, DEFAULT_PAGE_SIZE, pageSize, COVER_ID,
 } from './util.js';
 import { normalizePage, normalizeMeta } from './sanitize.js';
-import { paperClass, imageEl, textEl, styleImage, styleText } from './paper.js';
+import { paperClass, imageEl, textEl, styleImage, styleText, sizeSheet, renderThumb } from './paper.js';
 import { getStore, explainError } from './store.js';
 import { mountReader } from './reader.js';
 
@@ -67,12 +67,14 @@ export async function mountEditor(root, storyId) {
     meta = normalizeMeta({
       id: rid(), title: '', authorName: localStorage.getItem('cys.author') || '', ownerUid: store.uid,
       startPageId: first.id, pageOrder: [first.id], published: false, createdAt: Date.now(),
+      pageSize: DEFAULT_PAGE_SIZE,
     });
     meta.title = '';
     pages = { [first.id]: first };
   }
-  meta.pageOrder = meta.pageOrder.filter((id) => pages[id]);
-  for (const id of Object.keys(pages)) if (!meta.pageOrder.includes(id)) meta.pageOrder.push(id);
+  meta.pageOrder = meta.pageOrder.filter((id) => pages[id] && id !== COVER_ID);
+  for (const id of Object.keys(pages)) if (id !== COVER_ID && !meta.pageOrder.includes(id)) meta.pageOrder.push(id);
+  meta.hasCover = !!pages[COVER_ID];
   if (!meta.pageOrder.length) { const p = blankPage('The beginning'); pages[p.id] = p; meta.pageOrder.push(p.id); }
   if (!pages[meta.startPageId]) meta.startPageId = meta.pageOrder[0];
 
@@ -86,7 +88,8 @@ export async function mountEditor(root, storyId) {
   let size = 5;
   let fillShapes = false;
   let textFont = 'caveat';
-  let textSize = 34;
+  let dims = pageSize(meta.pageSize);
+  let textSize = dims.text;
   let selectedId = null;
   let zoom = 'fit';
   let scale = 1;
@@ -99,12 +102,10 @@ export async function mountEditor(root, storyId) {
   /* ───────────── DOM ───────────── */
   const imagesLayer = h('div', { class: 'layer images' });
   const textsLayer = h('div', { class: 'layer texts' });
-  const canvas = h('canvas', { class: 'layer drawing', width: W * DS, height: H * DS });
-  const preview = h('canvas', { class: 'layer preview', width: W * DS, height: H * DS });
+  const canvas = h('canvas', { class: 'layer drawing' });
+  const preview = h('canvas', { class: 'layer preview' });
   const ctx = canvas.getContext('2d');
   const pctx = preview.getContext('2d');
-  ctx.setTransform(DS, 0, 0, DS, 0, 0);
-  pctx.setTransform(DS, 0, 0, DS, 0, 0);
 
   const sheet = h('div', { class: 'sheet editing' }, imagesLayer, canvas, preview, textsLayer);
   const scaleBox = h('div', { class: 'scale-box' }, sheet);
@@ -116,6 +117,10 @@ export async function mountEditor(root, storyId) {
   const authorIn = h('input', { class: 'input', placeholder: 'Your name (or a pen name)', maxlength: 60, value: meta.authorName });
   const descIn = h('textarea', { class: 'input', rows: 3, placeholder: 'What is it about? (shown on the story card)', maxlength: 600 });
   descIn.value = meta.description;
+  const sizeSel = h('select', { class: 'input', onchange: () => changePageSize(sizeSel.value) },
+    PAGE_SIZES.map((z) => h('option', { value: z.id }, z.label)));
+  sizeSel.value = meta.pageSize;
+  const coverSlot = h('div', { class: 'cover-slot' });
   const pageList = h('ol', { class: 'page-list' });
   const statusPill = h('span', { class: 'pill' });
 
@@ -125,9 +130,12 @@ export async function mountEditor(root, storyId) {
       h('label', { class: 'field' }, h('span', {}, 'Title'), titleIn),
       h('label', { class: 'field' }, h('span', {}, 'Author'), authorIn),
       h('label', { class: 'field' }, h('span', {}, 'Description'), descIn),
+      h('label', { class: 'field' }, h('span', {}, 'Page size'), sizeSel),
+      h('p', { class: 'hint size-hint' }, 'How big each page is. Fold a sheet in half twice and each square is one page — that\'s the classic size.'),
     ),
     h('details', { class: 'side-box', open: true },
       h('summary', {}, 'Pages'),
+      coverSlot,
       pageList,
       h('button', { class: 'btn ghost small wide', onclick: () => addPage() }, '+ Add a page'),
       h('p', { class: 'hint' }, 'Each page is one sheet of paper. Choices at the bottom connect the pages together.'),
@@ -218,12 +226,10 @@ export async function mountEditor(root, storyId) {
 
   // Choices
   const choiceList = h('div', { class: 'choice-list' });
-  const choicesPanel = h('section', { class: 'choices-panel' },
-    h('h3', {}, 'Choices at the bottom of this page'),
-    h('p', { class: 'hint' }, 'What can the reader do next? Each choice opens another page. No choices = this page is an ending.'),
-    choiceList,
-    h('button', { class: 'btn ghost small', onclick: addChoice }, '+ Add a choice'),
-  );
+  const choicesTitle = h('h3', {}, 'Choices at the bottom of this page');
+  const choicesHint = h('p', { class: 'hint' }, 'What can the reader do next? Each choice opens another page. No choices = this page is an ending.');
+  const addChoiceBtn = h('button', { class: 'btn ghost small', onclick: addChoice }, '+ Add a choice');
+  const choicesPanel = h('section', { class: 'choices-panel' }, choicesTitle, choicesHint, choiceList, addChoiceBtn);
 
   const TIPS = {
     select: 'Click a picture or text box to move, resize, rotate or delete it.',
@@ -264,9 +270,11 @@ export async function mountEditor(root, storyId) {
   /* ───────────── scaling ───────────── */
   function fit() {
     const avail = Math.max(200, sheetArea.clientWidth - 24);
-    scale = zoom === 'fit' ? Math.min(1, avail / W) : zoom;
-    scaleBox.style.width = `${W * scale}px`;
-    scaleBox.style.height = `${H * scale}px`;
+    // fit the width; small pages get enlarged (up to the size of a full sheet) if they also fit the height
+    const fitS = Math.min(avail / dims.w, 816 / dims.w, Math.max(1, (window.innerHeight - 230) / dims.h));
+    scale = zoom === 'fit' ? fitS : zoom;
+    scaleBox.style.width = `${dims.w * scale}px`;
+    scaleBox.style.height = `${dims.h * scale}px`;
     sheet.style.transform = `scale(${scale})`;
     sheet.style.setProperty('--inv', String(1 / scale));
     zoomLabel.textContent = zoom === 'fit' ? 'Fit' : `${Math.round(scale * 100)}%`;
@@ -336,7 +344,7 @@ export async function mountEditor(root, storyId) {
       const forPage = cur;
       try {
         const img = await loadImage(url);
-        if (forPage === cur && drawingURL === url) ctx.drawImage(img, 0, 0, W, H);
+        if (forPage === cur && drawingURL === url) ctx.drawImage(img, 0, 0, dims.w, dims.h);
       } catch { /* ignore broken drawing */ }
     }
   }
@@ -354,32 +362,53 @@ export async function mountEditor(root, storyId) {
     if (a && a !== document.body && isField(a) && !sheet.contains(a)) a.blur();
   };
 
+  // A stroke only starts once the pointer actually moves, so a plain tap on a
+  // picture or text box can pick it up for editing instead of leaving a dot.
+  const TAP_SLOP = 4; // screen pixels
   preview.addEventListener('pointerdown', (e) => {
     if (!DRAW_TOOLS.includes(tool) || (e.button !== 0 && e.pointerType === 'mouse')) return;
     e.preventDefault();
     leaveFields();
     preview.setPointerCapture(e.pointerId);
-    checkpoint();
     const p = pt(e);
-    stroke = { tool, pts: [p], start: p, last: p, shift: e.shiftKey };
-    if (tool === 'pen' || tool === 'eraser') {
-      strokeStyle(ctx, tool);
-      ctx.lineWidth = widthFor(e);
-      ctx.beginPath(); ctx.arc(p.x, p.y, ctx.lineWidth / 2, 0, Math.PI * 2);
-      if (tool === 'eraser') ctx.fill(); else ctx.fill();
+    stroke = { tool, pts: [p], start: p, last: p, shift: e.shiftKey, started: false, before: snapshot(), down: e };
+  });
+  function beginStroke() {
+    stroke.started = true;
+    pushHistory(stroke.before);
+    if (stroke.tool === 'pen' || stroke.tool === 'eraser') {
+      const p = stroke.start;
+      strokeStyle(ctx, stroke.tool);
+      ctx.lineWidth = widthFor(stroke.down);
+      ctx.beginPath(); ctx.arc(p.x, p.y, ctx.lineWidth / 2, 0, Math.PI * 2); ctx.fill();
       ctx.globalCompositeOperation = 'source-over';
     }
     hasInk = true; drawingStale = true;
-  });
+  }
   preview.addEventListener('pointermove', (e) => {
     if (!stroke) return;
+    if (!stroke.started) {
+      const p = pt(e);
+      if (Math.hypot(p.x - stroke.start.x, p.y - stroke.start.y) * scale < TAP_SLOP) return;
+      beginStroke();
+    }
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     for (const ev of evs.length ? evs : [e]) addPoint(pt(ev), ev);
     stroke.shift = e.shiftKey;
     if (!['pen', 'eraser'].includes(stroke.tool)) drawPreview();
   });
-  const endStroke = () => {
+  const endStroke = (e) => {
     if (!stroke) return;
+    if (!stroke.started) {
+      const hit = e && e.type === 'pointerup' ? hitTest(stroke.start) : null;
+      if (hit) {
+        stroke = null;
+        editObject(hit, e.clientX, e.clientY);
+        return;
+      }
+      if (stroke.tool === 'pen' || stroke.tool === 'eraser' || stroke.tool === 'marker') beginStroke(); // a tap = a dot
+      else { stroke = null; return; }
+    }
     if (!['pen', 'eraser'].includes(stroke.tool)) {
       clearPreview();
       if (stroke.tool === 'marker') {
@@ -636,13 +665,56 @@ export async function mountEditor(root, storyId) {
     syncText(t, body);
   }
 
+  /** Which picture / text box (topmost first) is under a point on the page? */
+  function hitTest(p) {
+    const pg = page();
+    const cands = [
+      ...pg.texts.map((o) => ['text', o]).reverse(),
+      ...pg.images.map((o) => ['image', o]).reverse(),
+    ];
+    for (const [kind, o] of cands) {
+      const el = objNode(o.id);
+      if (!el) continue;
+      const hh = kind === 'text' ? el.offsetHeight : o.h;
+      const r = (-(o.rot || 0) * Math.PI) / 180;
+      const dx = p.x - (o.x + o.w / 2), dy = p.y - (o.y + hh / 2);
+      const lx = dx * Math.cos(r) - dy * Math.sin(r), ly = dx * Math.sin(r) + dy * Math.cos(r);
+      if (Math.abs(lx) <= o.w / 2 + 4 && Math.abs(ly) <= hh / 2 + 4) return { kind, o };
+    }
+    return null;
+  }
+
+  /** Pick something up for editing: select it, and for text put the caret where you clicked. */
+  function editObject(hit, clientX, clientY) {
+    const prevTool = tool;
+    setTool('select');
+    select(hit.o.id);
+    if (hit.kind === 'text') {
+      const body = textBody(hit.o.id);
+      body.focus({ preventScroll: true });
+      let range = null;
+      if (document.caretRangeFromPoint) range = document.caretRangeFromPoint(clientX, clientY);
+      else if (document.caretPositionFromPoint) {
+        const pos = document.caretPositionFromPoint(clientX, clientY);
+        if (pos) { range = document.createRange(); range.setStart(pos.offsetNode, pos.offset); }
+      }
+      if (!range || !body.contains(range.startContainer)) { range = document.createRange(); range.selectNodeContents(body); range.collapse(false); }
+      const sel = document.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    }
+    if (DRAW_TOOLS.includes(prevTool) && !localStorage.getItem('cys.tipEdit')) {
+      localStorage.setItem('cys.tipEdit', '1');
+      toast('Editing it now — pick the pen again to keep drawing ✏️');
+    }
+  }
+
   function createText(p, html = '') {
     checkpoint();
     const t = {
-      id: rid(), html, x: clamp(p.x - 8, 0, W - 80), y: clamp(p.y - textSize * 0.65, 0, H - 40), w: Math.min(360, W - clamp(p.x - 8, 0, W - 80) - 10),
+      id: rid(), html, x: clamp(p.x - 8, 0, dims.w - 80), y: clamp(p.y - textSize * 0.65, 0, dims.h - 40),
+      w: Math.min(dims.w * 0.8, dims.w - clamp(p.x - 8, 0, dims.w - 80) - 10),
       rot: 0, font: textFont, size: textSize, color, align: 'left', bg: 'none',
     };
-    t.w = Math.max(120, t.w);
+    t.w = Math.max(100, t.w);
     page().texts.push(t);
     addObjEl('text', t);
     select(t.id);
@@ -764,9 +836,9 @@ export async function mountEditor(root, storyId) {
     try {
       const { src, w, h: ih } = await compressImage(file);
       checkpoint();
-      const k = Math.min(1, 420 / Math.max(w, ih));
+      const k = Math.min(1, Math.min(420, Math.min(dims.w, dims.h) * 0.7) / Math.max(w, ih));
       const dw = Math.round(w * k), dh = Math.round(ih * k);
-      const c = at || { x: W / 2 + (Math.random() - 0.5) * 60, y: H / 2 + (Math.random() - 0.5) * 60 };
+      const c = at || { x: dims.w / 2 + (Math.random() - 0.5) * 40, y: dims.h / 2 + (Math.random() - 0.5) * 40 };
       const o = { id: rid(), src, x: Math.round(c.x - dw / 2), y: Math.round(c.y - dh / 2), w: dw, h: dh, rot: 0, tape: false };
       page().images.push(o);
       addObjEl('image', o);
@@ -810,7 +882,7 @@ export async function mountEditor(root, storyId) {
     if (isField(document.activeElement)) return;
     if (txt.trim()) {
       e.preventDefault();
-      createText({ x: 80, y: 120 }, escapeHTML(txt.slice(0, 5000)).replace(/\n/g, '<br>'));
+      createText({ x: dims.w * 0.1, y: dims.h * 0.12 }, escapeHTML(txt.slice(0, 5000)).replace(/\n/g, '<br>'));
     }
   };
   document.addEventListener('paste', onPaste);
@@ -890,6 +962,14 @@ export async function mountEditor(root, storyId) {
   }
 
   function renderPageHead() {
+    const isCover = cur === COVER_ID;
+    pageHead.classList.toggle('is-cover', isCover);
+    pageTitleIn.disabled = isCover;
+    if (isCover) pageTitleIn.value = 'Cover';
+    startBtn.hidden = isCover;
+    delPageBtn.textContent = isCover ? 'Remove cover' : 'Delete page';
+    delPageBtn.disabled = !isCover && meta.pageOrder.length < 2;
+    if (isCover) return;
     const isStart = meta.startPageId === cur;
     startBtn.replaceChildren(isStart ? '★ Start page' : '☆ Make this the start page');
     startBtn.disabled = isStart;
@@ -909,6 +989,12 @@ export async function mountEditor(root, storyId) {
   }
 
   function renderPageList() {
+    coverSlot.replaceChildren(meta.hasCover
+      ? h('button', { class: `page-item cover-item${cur === COVER_ID ? ' on' : ''}`, onclick: () => openPage(COVER_ID) },
+          h('span', { class: 'page-num' }, '★'),
+          h('span', { class: 'page-name' }, 'Cover'),
+          h('span', { class: 'tags' }, h('span', { class: 'tag cover' }, 'shown first')))
+      : h('button', { class: 'btn ghost small wide add-cover', onclick: addCover }, '+ Add a cover page'));
     const seen = reachable();
     pageList.replaceChildren(...meta.pageOrder.map((id, i) => {
       const p = pages[id];
@@ -938,7 +1024,36 @@ export async function mountEditor(root, storyId) {
     return p.id;
   }
 
+  function addCover() {
+    const t = dims.text;
+    const title = meta.title.trim() || 'My story';
+    pages[COVER_ID] = {
+      id: COVER_ID, title: 'Cover', paper: 'plain', drawing: null, images: [], choices: [],
+      texts: [
+        { id: rid(), html: `<b>${escapeHTML(title)}</b>`, x: Math.round(dims.w * 0.08), y: Math.round(dims.h * 0.3), w: Math.round(dims.w * 0.84), rot: 0, font: 'caveat', size: Math.round(t * 2), color: '#1f2430', align: 'center', bg: 'none' },
+        ...(meta.authorName.trim() ? [{ id: rid(), html: `by ${escapeHTML(meta.authorName.trim())}`, x: Math.round(dims.w * 0.08), y: Math.round(dims.h * 0.3 + t * 5.2), w: Math.round(dims.w * 0.84), rot: 0, font: 'patrick', size: t, color: '#6b6b6b', align: 'center', bg: 'none' }] : []),
+      ],
+    };
+    meta.hasCover = true;
+    markPage(COVER_ID);
+    markMeta();
+    openPage(COVER_ID);
+    toast('Decorate your cover! Readers see it first.');
+  }
+
+  async function removeCover() {
+    if (!(await confirmDialog('Remove the cover page?', { okText: 'Remove cover', danger: true }))) return;
+    delete pages[COVER_ID];
+    dirtyPages.delete(COVER_ID);
+    meta.hasCover = false;
+    meta.coverThumb = null;
+    markMeta();
+    cur = null;
+    openPage(meta.startPageId);
+  }
+
   async function deletePage(id) {
+    if (id === COVER_ID) return removeCover();
     if (meta.pageOrder.length < 2) return;
     const p = pages[id];
     if (!(await confirmDialog(`Delete the page "${p.title}"? Choices that point to it will be disconnected.`, { okText: 'Delete page', danger: true }))) return;
@@ -955,6 +1070,53 @@ export async function mountEditor(root, storyId) {
     openPage(meta.pageOrder[Math.max(0, idx - 1)]);
   }
 
+  /* ───────────── page size ───────────── */
+  function applySize() {
+    dims = pageSize(meta.pageSize);
+    for (const c of [canvas, preview]) {
+      c.width = dims.w * DS; c.height = dims.h * DS; // also resets the context
+      c.getContext('2d').setTransform(DS, 0, 0, DS, 0, 0);
+    }
+    sizeSheet(sheet, meta.pageSize);
+    fit();
+  }
+
+  async function changePageSize(id) {
+    const from = dims, to = pageSize(id);
+    if (to.id === from.id) return;
+    commitPage();
+    const hasStuff = Object.values(pages).some((p) => p.drawing || p.images.length || p.texts.length);
+    if (hasStuff && !(await confirmDialog(`Change every page to “${to.label}”? Everything already on your pages will be resized to fit.`, { title: 'Change page size?', okText: 'Change size' }))) {
+      sizeSel.value = meta.pageSize;
+      return;
+    }
+    // scale everything so each page keeps its look, centred on the new paper
+    const k = Math.min(to.w / from.w, to.h / from.h);
+    const ox = (to.w - from.w * k) / 2, oy = (to.h - from.h * k) / 2;
+    for (const p of Object.values(pages)) {
+      for (const o of p.images) { o.x = Math.round(ox + o.x * k); o.y = Math.round(oy + o.y * k); o.w = Math.round(o.w * k); o.h = Math.round(o.h * k); }
+      for (const t of p.texts) { t.x = Math.round(ox + t.x * k); t.y = Math.round(oy + t.y * k); t.w = Math.round(t.w * k); t.size = Math.max(8, Math.round(t.size * k)); }
+      if (p.drawing) {
+        try {
+          const img = await loadImage(p.drawing);
+          const c = h('canvas', { width: to.w * DS, height: to.h * DS });
+          c.getContext('2d').drawImage(img, ox * DS, oy * DS, from.w * k * DS, from.h * k * DS);
+          p.drawing = c.toDataURL('image/png');
+        } catch { p.drawing = null; }
+      }
+      dirtyPages.add(p.id);
+    }
+    meta.pageSize = to.id;
+    meta.coverThumb = null;
+    textSize = to.text;
+    markMeta();
+    applySize();
+    const keep = cur;
+    cur = null; canvasPage = null;
+    openPage(keep);
+    toast(`Pages are now: ${to.label}`);
+  }
+
   /* ───────────── choices ───────────── */
   function renderChoices(keepFocus = false) {
     if (keepFocus && choiceList.contains(document.activeElement)) {
@@ -964,6 +1126,13 @@ export async function mountEditor(root, storyId) {
     }
     const p = page();
     choiceList.replaceChildren();
+    const isCover = cur === COVER_ID;
+    choicesTitle.textContent = isCover ? 'The cover' : 'Choices at the bottom of this page';
+    choicesHint.textContent = isCover
+      ? 'Readers see the cover first, with an “Open the story” button underneath. It also becomes the picture on your story’s card.'
+      : 'What can the reader do next? Each choice opens another page. No choices = this page is an ending.';
+    addChoiceBtn.hidden = isCover;
+    if (isCover) return;
     if (!p.choices.length) choiceList.append(h('div', { class: 'ending-note' }, '✦ This page is an ending. Readers will see “The End”.'));
     p.choices.forEach((c, i) => {
       const label = h('input', { class: 'input', placeholder: `Choice ${i + 1}, e.g. "Open the creaky door"`, maxlength: 140, value: c.label });
@@ -1065,6 +1234,15 @@ export async function mountEditor(root, storyId) {
     try {
       const out = {};
       for (const id of dirtyPages) if (pages[id]) out[id] = await fitSize(normalizePage(pages[id], id));
+      if (pages[COVER_ID] && (out[COVER_ID] || !meta.coverThumb)) {
+        // small picture of the cover for the story cards
+        try {
+          const cov = normalizePage(pages[COVER_ID], COVER_ID);
+          let thumb = await renderThumb(cov, meta.pageSize, 320);
+          if (thumb.length > 150000) thumb = await renderThumb(cov, meta.pageSize, 200);
+          meta.coverThumb = thumb.length < 190000 ? thumb : null;
+        } catch (err) { console.warn('Could not draw the cover thumbnail', err); }
+      }
       const now = Date.now();
       const m = {
         id: meta.id,
@@ -1077,6 +1255,9 @@ export async function mountEditor(root, storyId) {
         published: publish === undefined ? meta.published : !!publish,
         createdAt: meta.createdAt || now,
         updatedAt: now,
+        pageSize: meta.pageSize,
+        hasCover: !!pages[COVER_ID],
+        coverThumb: meta.coverThumb || null,
         pageCount: meta.pageOrder.length,
         endingCount: meta.pageOrder.filter((id) => !pages[id].choices.length).length,
       };
@@ -1155,8 +1336,8 @@ export async function mountEditor(root, storyId) {
   setTool('pen');
   sizeDot();
   updateStatus();
+  applySize();
   openPage(cur);
-  fit();
   if (!storyId && matchMedia('(min-width: 981px)').matches) setTimeout(() => titleIn.focus(), 50);
 
   return {

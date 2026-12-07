@@ -1,6 +1,6 @@
 // Anyone can upload stories, so everything loaded from the database is cleaned
 // before it touches the page. Text boxes keep only basic formatting.
-import { FONT_IDS, PAPER_IDS, TEXT_BGS, uid } from './util.js';
+import { FONT_IDS, PAPER_IDS, PAGE_SIZE_IDS, TEXT_BGS, uid } from './util.js';
 
 const KEEP = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'BR', 'DIV', 'P', 'SPAN', 'FONT', 'UL', 'OL', 'LI', 'SUB', 'SUP']);
 const DROP = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'IFRAME', 'OBJECT', 'EMBED', 'NOSCRIPT', 'TEXTAREA', 'SELECT', 'SVG', 'MATH', 'TITLE', 'HEAD', 'LINK', 'META', 'IMG', 'VIDEO', 'AUDIO', 'CANVAS', 'FORM', 'INPUT', 'BUTTON']);
@@ -115,6 +115,10 @@ export function normalizeMeta(m, id) {
     published: !!m.published,
     createdAt: num(m.createdAt, 0, 1e14, Date.now()),
     updatedAt: num(m.updatedAt, 0, 1e14, Date.now()),
+    // Stories made before page sizes existed were always full sheets.
+    pageSize: PAGE_SIZE_IDS.includes(m.pageSize) ? m.pageSize : 'full',
+    hasCover: !!m.hasCover,
+    coverThumb: safeImageSrc(m.coverThumb) && m.coverThumb.length < 200000 ? m.coverThumb : null,
     pageCount: num(m.pageCount, 0, 1000, 0),
     endingCount: num(m.endingCount, 0, 1000, 0),
   };

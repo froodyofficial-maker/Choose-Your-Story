@@ -168,6 +168,7 @@ export function buildSample() {
     published: true,
     createdAt: Date.now() - 86400000,
     updatedAt: Date.now() - 86400000,
+    pageSize: 'full',
     pageCount: order.length,
     endingCount: 3,
   };

@@ -29,6 +29,7 @@ function storyCard(s, mine) {
   const tilt = ((hashStr(m.id) % 9) - 4) * 0.45;
   const card = h('article', { class: 'story-card', style: { '--tilt': `${tilt}deg` } },
     h('a', { class: 'card-link', href: `#/read/${encodeURIComponent(m.id)}` },
+      m.coverThumb ? h('div', { class: 'card-cover' }, h('img', { src: m.coverThumb, alt: '', loading: 'lazy' })) : null,
       h('h3', {}, m.title),
       h('p', { class: 'by' }, `by ${m.authorName || 'Anonymous'}`),
       m.description ? h('p', { class: 'desc' }, m.description) : null,

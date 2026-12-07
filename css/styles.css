@@ -135,6 +135,8 @@ main { padding: 0 clamp(0.6rem, 3vw, 2rem) 4rem; max-width: 1400px; margin: 0 au
 }
 .story-card:hover { transform: rotate(0deg) translateY(-4px); box-shadow: 0 2px 3px rgba(60,40,10,.1), 0 18px 34px -12px rgba(60,40,10,.5); }
 .card-link { flex: 1; display: block; padding: 1.2rem 1.3rem 1rem; color: inherit; text-decoration: none; }
+.card-cover { margin: -0.3rem -0.4rem 0.9rem; border-radius: 2px; overflow: hidden; box-shadow: 0 1px 4px rgba(60, 40, 10, 0.22); transform: rotate(-1deg); background: var(--paper); }
+.card-cover img { display: block; width: 100%; max-height: 300px; object-fit: cover; object-position: top; }
 .card-link h3 { font-family: var(--hand); font-size: 2.1rem; font-weight: 700; line-height: 1; margin-bottom: 0.2rem; }
 .card-link .by { margin: 0 0 0.6rem; color: var(--muted); font-weight: 700; font-size: 0.9rem; }
 .card-link .desc { margin: 0 0 0.8rem; color: var(--ink-soft); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
@@ -161,6 +163,15 @@ main { padding: 0 clamp(0.6rem, 3vw, 2rem) 4rem; max-width: 1400px; margin: 0 au
     linear-gradient(90deg, transparent calc(50% - 6px), rgba(90, 70, 40, 0.07) 50%, rgba(255, 255, 255, 0.55) calc(50% + 1.5px), transparent calc(50% + 6px)),
     linear-gradient(180deg, transparent calc(50% - 6px), rgba(90, 70, 40, 0.07) 50%, rgba(255, 255, 255, 0.55) calc(50% + 1.5px), transparent calc(50% + 6px)),
     radial-gradient(ellipse at center, transparent 60%, rgba(120, 90, 40, 0.07) 100%);
+}
+/* A page that is one fold square has no creases running through it. */
+.sheet.size-half::after {
+  background:
+    linear-gradient(90deg, transparent calc(50% - 6px), rgba(90, 70, 40, 0.07) 50%, rgba(255, 255, 255, 0.55) calc(50% + 1.5px), transparent calc(50% + 6px)),
+    radial-gradient(ellipse at center, transparent 60%, rgba(120, 90, 40, 0.07) 100%);
+}
+.sheet.size-quarter::after, .sheet.size-eighth::after {
+  background: radial-gradient(ellipse at center, transparent 60%, rgba(120, 90, 40, 0.08) 100%);
 }
 .sheet.paper-lined {
   background-image: var(--noise),
@@ -202,14 +213,11 @@ main { padding: 0 clamp(0.6rem, 3vw, 2rem) 4rem; max-width: 1400px; margin: 0 au
 .obj.text.bg-card .text-body { background: #fff; padding: 0.45em 0.6em; border: 1px solid #e4dccb; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1); border-radius: 4px; }
 
 /* ─────────────────────────── Fold rig ─────────────────────────── */
-.holder { position: relative; width: 816px; height: 1056px; transform-origin: 0 0; perspective: 2600px; }
-.rig { position: absolute; left: 0; top: 0; width: 816px; height: 1056px; transform-style: preserve-3d; }
+.holder { position: relative; transform-origin: 0 0; perspective: 2600px; }
+.rig { position: absolute; transform-style: preserve-3d; }
 .piece { position: absolute; transform-style: preserve-3d; }
-.piece.tl { left: 0; top: 0; width: 408px; height: 528px; }
-.piece.tr { left: 408px; top: 0; width: 408px; height: 528px; transform-origin: 0 50%; }
-.piece.bottom { left: 0; top: 528px; width: 816px; height: 528px; transform-origin: 50% 0; }
-.piece.bl { left: 0; top: 0; width: 408px; height: 528px; }
-.piece.br { left: 408px; top: 0; width: 408px; height: 528px; transform-origin: 0 50%; }
+.piece.tr, .piece.br { transform-origin: 0 50%; }
+.piece.bottom { transform-origin: 50% 0; }
 .face { position: absolute; inset: 0; overflow: hidden; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .face .sheet.clone { position: absolute; box-shadow: none; }
 .face.back { background: var(--noise), var(--paper-back); }
@@ -220,12 +228,12 @@ main { padding: 0 clamp(0.6rem, 3vw, 2rem) 4rem; max-width: 1400px; margin: 0 au
 .face.back-y { transform: rotateY(180deg); }
 .face.back-x { transform: rotateX(180deg); }
 .face.back::after { content: ''; position: absolute; inset: 0; background: linear-gradient(160deg, rgba(255,255,255,.35), transparent 40%, rgba(90,70,40,.08)); }
-.fold-label { position: absolute; inset: 0; display: grid; place-items: center; padding: 40px; text-align: center; z-index: 2; }
+.fold-label { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; z-index: 2; }
 .fold-label-text {
-  font: 700 56px/1.05 var(--hand); color: var(--ink); white-space: pre-line;
+  font-family: var(--hand); font-weight: 700; line-height: 1.05; color: var(--ink); white-space: pre-line;
   transform: rotate(-4deg); max-width: 100%; overflow-wrap: break-word;
 }
-.fold-label-text::after { content: ''; display: block; width: 60%; height: 4px; margin: 14px auto 0; background: var(--accent); border-radius: 4px; opacity: 0.75; }
+.fold-label-text::after { content: ''; display: block; width: 60%; height: 0.08em; margin: 0.25em auto 0; background: var(--accent); border-radius: 4px; opacity: 0.75; }
 
 /* ─────────────────────────── Reader ─────────────────────────── */
 .reader { display: flex; flex-direction: column; align-items: center; padding-top: 0.8rem; }
@@ -297,6 +305,14 @@ main { padding: 0 clamp(0.6rem, 3vw, 2rem) 4rem; max-width: 1400px; margin: 0 au
 .tag { font-size: 0.68rem; font-weight: 800; padding: 0.05em 0.5em; border-radius: 999px; background: #efe7d6; color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.03em; }
 .tag.start { background: #dce8f6; color: #2b5687; }
 .tag.end { background: #f8dfd9; color: #9b3424; }
+.tag.cover { background: #efe0f7; color: #6a3a8a; }
+.cover-slot { margin-bottom: 0.5rem; padding-bottom: 0.5rem; border-bottom: 1.5px dashed var(--line); }
+.cover-item .page-num { background: #f5c518; border-color: #e0b000; }
+.cover-item.on .page-num { background: #7d4fb3; border-color: #7d4fb3; }
+.size-hint { margin-top: -0.3rem; }
+.cover-desc { text-align: center; color: var(--ink-soft); font-size: 1.1rem; margin: 0 auto 0.4rem; max-width: 36em; }
+.open-story { align-self: center; }
+.page-head.is-cover .page-title-in { opacity: 0.7; }
 .tag.warn { background: #fff0c2; color: #7a5a00; }
 
 .ed-main { min-width: 0; display: flex; flex-direction: column; gap: 0.7rem; }

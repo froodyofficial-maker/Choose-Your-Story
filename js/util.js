@@ -5,6 +5,21 @@
 export const PAGE_W = 816;
 export const PAGE_H = 1056;
 
+// How big one story page is. Folding the sheet in half twice gives 4 rectangles:
+// the classic "one fold square" (quarter) is the default for new stories.
+export const PAGE_SIZES = [
+  { id: 'eighth', label: 'Tiny note (1/8 sheet)', w: 408, h: 264, text: 20 },
+  { id: 'quarter', label: 'One fold square (1/4) ★', w: 408, h: 528, text: 24 },
+  { id: 'half', label: 'Half sheet (2 squares)', w: 816, h: 528, text: 28 },
+  { id: 'full', label: 'Full sheet (4 squares)', w: 816, h: 1056, text: 34 },
+];
+export const PAGE_SIZE_IDS = PAGE_SIZES.map((s) => s.id);
+export const DEFAULT_PAGE_SIZE = 'quarter';
+export const pageSize = (id) => PAGE_SIZES.find((s) => s.id === id) || PAGE_SIZES.find((s) => s.id === 'full');
+
+// The cover is stored like any page, under this fixed id. It is not in pageOrder.
+export const COVER_ID = 'cover';
+
 export const FONTS = [
   { id: 'caveat', label: 'Caveat — handwriting', css: "'Caveat', 'Comic Sans MS', cursive" },
   { id: 'patrick', label: 'Patrick Hand — neat print', css: "'Patrick Hand', 'Comic Sans MS', cursive" },

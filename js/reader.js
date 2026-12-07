@@ -1,6 +1,6 @@
 // The reading experience: one sheet at a time, choices underneath,
 // and every choice folds the paper up and unfolds the next one.
-import { h, PAGE_W as W, PAGE_H as H, toast } from './util.js';
+import { h, PAGE_W, toast, pageSize, COVER_ID } from './util.js';
 import { normalizePage, normalizeMeta } from './sanitize.js';
 import { renderSheet, unfoldIn, foldAway } from './paper.js';
 
@@ -8,12 +8,17 @@ export function mountReader(root, data, { startAt, preview = false, onClose } = 
   const meta = normalizeMeta(data.meta, data.meta && data.meta.id);
   const pages = {};
   for (const [id, p] of Object.entries(data.pages || {})) pages[id] = normalizePage(p, id);
+  const { w: W, h: H } = pageSize(meta.pageSize);
+  const startId = meta.startPageId && pages[meta.startPageId] ? meta.startPageId : meta.pageOrder.find((id) => pages[id]) || Object.keys(pages).find((id) => id !== COVER_ID);
+  const cover = meta.hasCover && pages[COVER_ID] ? pages[COVER_ID] : null;
+  if (cover) cover.choices = [{ id: 'open', label: 'Open the story', target: startId }];
+  else delete pages[COVER_ID];
 
   const trail = [];
   let current = null; // { id, sheet }
   let busy = false;
 
-  const holder = h('div', { class: 'holder' });
+  const holder = h('div', { class: 'holder', style: { width: `${W}px`, height: `${H}px` } });
   const scaleBox = h('div', { class: 'scale-box' }, holder);
   const stage = h('div', { class: 'stage' }, scaleBox);
   const choicesEl = h('div', { class: 'choices hidden' });
@@ -39,8 +44,8 @@ export function mountReader(root, data, { startAt, preview = false, onClose } = 
   function fit() {
     const availW = Math.max(200, stage.clientWidth - 8);
     const availH = Math.max(window.innerHeight - 190, 380);
-    const s = Math.min(1, availW / W, Math.max(availH / H, 0.62));
-    const finalS = Math.min(s, availW / W);
+    // small pages are shown bigger, but never wider than a full sheet
+    const finalS = Math.min(PAGE_W / W, availW / W, Math.max(availH / H, 0.62));
     scaleBox.style.width = `${W * finalS}px`;
     scaleBox.style.height = `${H * finalS}px`;
     holder.style.transform = `scale(${finalS})`;
@@ -59,7 +64,7 @@ export function mountReader(root, data, { startAt, preview = false, onClose } = 
     try {
       if (current) await foldAway(holder, current.sheet, label);
       if (push) trail.push(id);
-      const sheet = renderSheet(page);
+      const sheet = renderSheet(page, meta.pageSize);
       current = { id, sheet };
       if (stage.getBoundingClientRect().top < 0) stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
       await unfoldIn(holder, sheet, label);
@@ -67,14 +72,19 @@ export function mountReader(root, data, { startAt, preview = false, onClose } = 
     } finally {
       busy = false;
       backBtn.disabled = trail.length < 2;
-      stepEl.textContent = `Page ${trail.length}`;
+      const n = trail.filter((id) => id !== COVER_ID).length;
+      stepEl.textContent = n ? `Page ${n}` : 'Cover';
     }
   }
 
   function renderChoices(page) {
     choicesEl.replaceChildren();
     const valid = page.choices.filter((c) => c.label.trim() || pages[c.target]);
-    if (!valid.length) {
+    if (page === cover) {
+      if (meta.description) choicesEl.append(h('p', { class: 'cover-desc' }, meta.description));
+      choicesEl.append(
+        h('button', { class: 'btn primary big open-story', onclick: () => go(startId, meta.title) }, 'Open the story →'));
+    } else if (!valid.length) {
       choicesEl.append(h('div', { class: 'the-end' },
         h('div', { class: 'end-title' }, '✦ The End ✦'),
         h('div', { class: 'end-actions' },
@@ -109,21 +119,21 @@ export function mountReader(root, data, { startAt, preview = false, onClose } = 
   function restart() {
     if (busy) return;
     trail.length = 0;
-    go(meta.startPageId && pages[meta.startPageId] ? meta.startPageId : Object.keys(pages)[0], meta.title);
+    go(cover ? COVER_ID : startId, meta.title);
   }
 
   function onKey(e) {
     if (e.target.closest && e.target.closest('input, textarea, [contenteditable="true"]')) return;
     const n = parseInt(e.key, 10);
     if (n >= 1 && n <= 9) {
-      const btns = choicesEl.querySelectorAll('.choice:not([disabled])');
+      const btns = choicesEl.querySelectorAll('.choice:not([disabled]), .open-story');
       if (btns[n - 1]) btns[n - 1].click();
     } else if (e.key === 'Backspace') back();
     else if (e.key === 'Escape' && preview && onClose) onClose();
   }
   document.addEventListener('keydown', onKey);
 
-  const first = startAt && pages[startAt] ? startAt : meta.startPageId && pages[meta.startPageId] ? meta.startPageId : Object.keys(pages)[0];
+  const first = startAt && pages[startAt] ? startAt : cover ? COVER_ID : startId;
   if (first) go(first, meta.title + (meta.authorName ? `\nby ${meta.authorName}` : ''));
   else choicesEl.replaceChildren(h('p', {}, 'This story has no pages yet.'));
 
