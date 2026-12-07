@@ -1,7 +1,7 @@
 // The story maker: drawing tools, text boxes, pictures, pages and choices.
 import {
   h, $, $$, uid as rid, toast, confirmDialog, alertDialog, clamp, escapeHTML, loadImage, encodeCanvas,
-  FONTS, PAPERS, COLORS, PAGE_SIZES, DEFAULT_PAGE_SIZE, pageSize, COVER_ID,
+  FONTS, PAPERS, COLORS, PAGE_SIZES, DEFAULT_PAGE_SIZE, pageSize, COVER_ID, TEXT_TYPES, PEN_SIZES, ENDINGS,
 } from './util.js';
 import { normalizePage, normalizeMeta } from './sanitize.js';
 import { paperClass, imageEl, textEl, styleImage, styleText, sizeSheet, renderThumb } from './paper.js';
@@ -88,6 +88,7 @@ export async function mountEditor(root, storyId) {
   let size = 5;
   let fillShapes = false;
   let textFont = 'caveat';
+  let textType = 'body';
   let dims = pageSize(meta.pageSize);
   let textSize = dims.text;
   let selectedId = null;
@@ -96,7 +97,7 @@ export async function mountEditor(root, storyId) {
   let saving = false;
 
   function blankPage(title) {
-    return { id: rid(), title, paper: 'plain', drawing: null, images: [], texts: [], choices: [] };
+    return { id: rid(), title, paper: 'plain', drawing: null, ending: 'end', endingText: '', images: [], texts: [], choices: [] };
   }
 
   /* ───────────── DOM ───────────── */
@@ -166,8 +167,12 @@ export async function mountEditor(root, storyId) {
   const swatches = h('div', { class: 'swatches' }, COLORS.map((c) =>
     h('button', { class: 'swatch', style: { background: c }, title: c, 'aria-label': `Color ${c}`, 'data-color': c, onmousedown: (e) => e.preventDefault(), onclick: () => setColor(c) })));
   const customColor = h('input', { type: 'color', class: 'color-in', value: color, title: 'Pick any color', oninput: (e) => setColor(e.target.value) });
-  const sizeIn = h('input', { type: 'range', min: 1, max: 60, value: size, class: 'size-in', title: 'Brush size', oninput: (e) => { size = +e.target.value; sizeDot(); } });
+  const sizeIn = h('input', { type: 'range', min: 1, max: 60, value: size, class: 'size-in', title: 'Any size', 'aria-label': 'Pen size', oninput: (e) => setSize(+e.target.value) });
   const sizeDotEl = h('span', { class: 'size-dot' });
+  const sizeBtns = PEN_SIZES.map((z) => h('button', {
+    class: 'tbtn size-btn', 'data-size': z.size, title: `${z.label} pen (${z.size})`, 'aria-label': `${z.label} pen`,
+    onclick: () => { setSize(z.size); if (!DRAW_TOOLS.includes(tool)) setTool('pen'); },
+  }, h('span', { class: 'size-btn-dot', style: { width: `${Math.min(24, 3 + z.size * 0.55)}px`, height: `${Math.min(24, 3 + z.size * 0.55)}px` } })));
   const fillBtn = h('button', { class: 'tbtn', title: 'Fill shapes', 'aria-label': 'Fill shapes', html: icon('fill'), onclick: () => { fillShapes = !fillShapes; fillBtn.classList.toggle('on', fillShapes); } });
 
   const toolbar = h('div', { class: 'toolbar' },
@@ -182,7 +187,7 @@ export async function mountEditor(root, storyId) {
       h('button', { class: 'tbtn', title: 'Add pictures from your library', 'aria-label': 'Add picture', html: icon('image'), onclick: () => fileInput.click() }),
       h('button', { class: 'tbtn', title: 'Paste picture (Ctrl+V)', 'aria-label': 'Paste picture', html: icon('paste'), onclick: pasteFromClipboard })),
     h('div', { class: 'tgroup colors' }, swatches, customColor),
-    h('div', { class: 'tgroup' }, sizeDotEl, sizeIn),
+    h('div', { class: 'tgroup sizes' }, ...sizeBtns, sizeIn, sizeDotEl),
     h('div', { class: 'tgroup' }, undoBtn, redoBtn,
       h('button', { class: 'tbtn', title: 'Clear drawing on this page', 'aria-label': 'Clear drawing', html: icon('trash'), onclick: clearDrawing })),
   );
@@ -195,9 +200,16 @@ export async function mountEditor(root, storyId) {
   const alignBtns = ['left', 'center', 'right'].map((a) =>
     h('button', { class: 'tbtn', title: `Align ${a}`, 'data-align': a, onmousedown: (e) => e.preventDefault(), html: icon(`align${a[0].toUpperCase()}${a.slice(1)}`), onclick: () => setTextProp('align', a) }));
   const bgSel = h('select', { class: 'input small', title: 'Background', onchange: (e) => setTextProp('bg', e.target.value) },
-    h('option', { value: 'none' }, 'No background'), h('option', { value: 'sticky' }, 'Sticky note'), h('option', { value: 'card' }, 'White card'));
+    h('option', { value: 'none' }, 'No background'), h('option', { value: 'sticky' }, 'Sticky note'), h('option', { value: 'card' }, 'White card'),
+    h('option', { value: 'speech' }, 'Speech bubble'), h('option', { value: 'thought' }, 'Thought bubble'));
+  const typeBtns = TEXT_TYPES.map((tt) => h('button', {
+    class: `type-chip type-${tt.id}`, 'data-type': tt.id, title: tt.label, onmousedown: (e) => e.preventDefault(),
+    onclick: () => setTextType(tt.id),
+  }, tt.label));
+  const typeRow = h('div', { class: 'type-row' }, h('span', { class: 'ctx-label' }, 'Kind of text'), ...typeBtns);
   const textBar = h('div', { class: 'ctxbar text-bar' },
-    h('span', { class: 'ctx-label' }, 'Text'), fontSel, fontSizeIn,
+    typeRow,
+    h('span', { class: 'ctx-label' }, 'Style'), fontSel, fontSizeIn,
     fmtBtn('bold', 'B', 'Bold (Ctrl+B)'), fmtBtn('italic', 'I', 'Italic (Ctrl+I)'), fmtBtn('underline', 'U', 'Underline (Ctrl+U)'), fmtBtn('strikeThrough', 'S', 'Strikethrough'),
     ...alignBtns, bgSel,
     h('span', { class: 'hint' }, 'Highlight words, then pick a color to color just those.'));
@@ -321,7 +333,14 @@ export async function mountEditor(root, storyId) {
     }
     if (tool === 'eraser' || tool === 'select') { if (!t) setTool('pen'); }
   }
+  function setSize(n) {
+    size = clamp(Math.round(n), 1, 60);
+    sizeIn.value = size;
+    sizeDot();
+  }
   function sizeDot() {
+    sizeBtns.forEach((b) => b.classList.toggle('on', +b.dataset.size === size));
+    sizeBtns.forEach((b) => { b.firstChild.style.background = color; });
     const d = clamp(size, 3, 26);
     Object.assign(sizeDotEl.style, { width: `${d}px`, height: `${d}px`, background: color });
     sizeDotEl.title = `${size}px`;
@@ -601,7 +620,31 @@ export async function mountEditor(root, storyId) {
     fontSizeIn.value = t ? t.size : textSize;
     bgSel.value = t ? t.bg : 'none';
     alignBtns.forEach((b) => b.classList.toggle('on', !!t && b.dataset.align === t.align));
+    const activeType = t ? t.type : textType;
+    typeBtns.forEach((b) => b.classList.toggle('on', b.dataset.type === activeType));
     if (f && f.kind === 'image') tapeBtn.classList.toggle('on', !!f.o.tape);
+  }
+
+  /** Look of a kind of text, sized for the current page size. */
+  function presetFor(id) {
+    const tt = TEXT_TYPES.find((x) => x.id === id) || TEXT_TYPES[2];
+    return { type: tt.id, font: tt.font, size: Math.round(dims.text * tt.scale), align: tt.align, bg: tt.bg, w: Math.round(dims.w * tt.width), rot: tt.rot || 0, color: tt.color };
+  }
+  function setTextType(id) {
+    textType = id;
+    const pr = presetFor(id);
+    textFont = pr.font; textSize = pr.size;
+    const t = selectedText();
+    if (t) {
+      checkpoint();
+      Object.assign(t, { type: pr.type, font: pr.font, size: pr.size, align: pr.align, bg: pr.bg, rot: pr.rot });
+      if (pr.color) t.color = pr.color;
+      t.w = Math.min(Math.max(t.w, 100), dims.w);
+      styleText(objNode(t.id), t);
+      markPage();
+    } else if (tool !== 'text') setTool('text');
+    updateBars();
+    if (!t) toast(`Click on the paper to add: ${TEXT_TYPES.find((x) => x.id === id).label}`);
   }
 
   function setTextProp(k, v) {
@@ -711,10 +754,15 @@ export async function mountEditor(root, storyId) {
     checkpoint();
     const t = {
       id: rid(), html, x: clamp(p.x - 8, 0, dims.w - 80), y: clamp(p.y - textSize * 0.65, 0, dims.h - 40),
-      w: Math.min(dims.w * 0.8, dims.w - clamp(p.x - 8, 0, dims.w - 80) - 10),
-      rot: 0, font: textFont, size: textSize, color, align: 'left', bg: 'none',
+      w: 0, rot: 0, font: textFont, size: textSize, color, align: 'left', bg: 'none', type: textType,
     };
-    t.w = Math.max(100, t.w);
+    const pr = presetFor(textType);
+    Object.assign(t, { align: pr.align, bg: pr.bg, rot: pr.rot });
+    if (pr.color) t.color = pr.color;
+    // centred kinds (titles, bubbles) are placed centred on the click
+    t.w = Math.max(100, Math.min(pr.w, dims.w - 10));
+    if (pr.align === 'center') t.x = clamp(Math.round(p.x - t.w / 2), 0, Math.max(0, dims.w - t.w));
+    else t.w = Math.max(100, Math.min(pr.w, dims.w - t.x - 10));
     page().texts.push(t);
     addObjEl('text', t);
     select(t.id);
@@ -887,6 +935,14 @@ export async function mountEditor(root, storyId) {
   };
   document.addEventListener('paste', onPaste);
 
+  // Clicking the grey area around the paper lets go of whatever is selected.
+  sheetArea.addEventListener('pointerdown', (e) => {
+    if (e.target !== sheetArea && e.target !== scaleBox) return;
+    const a = document.activeElement;
+    if (a && a.closest && a.closest('.text-body')) a.blur();
+    select(null);
+  });
+
   sheetArea.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); sheetArea.classList.add('drop'); } });
   sheetArea.addEventListener('dragleave', () => sheetArea.classList.remove('drop'));
   sheetArea.addEventListener('drop', async (e) => {
@@ -1001,7 +1057,10 @@ export async function mountEditor(root, storyId) {
       const n = p.choices.length;
       const tags = [];
       if (id === meta.startPageId) tags.push(h('span', { class: 'tag start' }, 'start'));
-      if (!n) tags.push(h('span', { class: 'tag end' }, 'ending'));
+      if (!n) {
+        const e = ENDINGS.find((x) => x.id === p.ending) || ENDINGS[2];
+        tags.push(h('span', { class: `tag end end-${e.id}` }, `${e.icon} ${e.id === 'end' ? 'ending' : e.id}`));
+      }
       else tags.push(h('span', { class: 'tag' }, `${n} choice${n > 1 ? 's' : ''}`));
       if (!seen.has(id)) tags.push(h('span', { class: 'tag warn', title: 'No choice leads to this page yet' }, 'unlinked'));
       if (p.choices.some((c) => !pages[c.target])) tags.push(h('span', { class: 'tag warn', title: 'A choice on this page has no page picked' }, 'loose end'));
@@ -1133,7 +1192,7 @@ export async function mountEditor(root, storyId) {
       : 'What can the reader do next? Each choice opens another page. No choices = this page is an ending.';
     addChoiceBtn.hidden = isCover;
     if (isCover) return;
-    if (!p.choices.length) choiceList.append(h('div', { class: 'ending-note' }, '✦ This page is an ending. Readers will see “The End”.'));
+    if (!p.choices.length) choiceList.append(endingPicker(p));
     p.choices.forEach((c, i) => {
       const label = h('input', { class: 'input', placeholder: `Choice ${i + 1}, e.g. "Open the creaky door"`, maxlength: 140, value: c.label });
       label.addEventListener('input', () => { c.label = label.value; markPage(); });
@@ -1153,6 +1212,20 @@ export async function mountEditor(root, storyId) {
       choiceList.append(h('div', { class: 'choice-row' }, h('span', { class: 'choice-num' }, String(i + 1)), label, h('span', { class: 'arrow' }, '→'), target, jump, del));
     });
   }
+  function endingPicker(p) {
+    const msg = h('input', { class: 'input', maxlength: 80, value: p.endingText, placeholder: `Ending message (optional) — e.g. "${p.ending === 'lose' ? 'The dragon ate you!' : p.ending === 'win' ? 'You found the treasure!' : 'And they lived happily ever after.'}"` });
+    msg.addEventListener('input', () => { p.endingText = msg.value; markPage(); });
+    return h('div', { class: 'ending-picker' },
+      h('p', { class: 'ending-note' }, '✦ This page is an ending. What kind?'),
+      h('div', { class: 'ending-opts', role: 'radiogroup', 'aria-label': 'Kind of ending' }, ENDINGS.map((e) =>
+        h('button', {
+          class: `ending-opt end-${e.id}${p.ending === e.id ? ' on' : ''}`, role: 'radio', 'aria-checked': String(p.ending === e.id),
+          onclick: () => { p.ending = e.id; markPage(); renderChoices(); renderPageList(); },
+        }, h('span', { class: 'ending-icon' }, e.icon), h('strong', {}, e.label), h('small', {}, e.desc)))),
+      h('label', { class: 'field ending-msg' }, h('span', {}, 'What readers see at the end'), msg),
+    );
+  }
+
   function fillTargets(sel, value) {
     sel.replaceChildren(
       h('option', { value: '' }, '— pick a page —'),
@@ -1260,6 +1333,8 @@ export async function mountEditor(root, storyId) {
         coverThumb: meta.coverThumb || null,
         pageCount: meta.pageOrder.length,
         endingCount: meta.pageOrder.filter((id) => !pages[id].choices.length).length,
+        winCount: meta.pageOrder.filter((id) => !pages[id].choices.length && pages[id].ending === 'win').length,
+        loseCount: meta.pageOrder.filter((id) => !pages[id].choices.length && pages[id].ending === 'lose').length,
       };
       const removed = [...savedPageIds].filter((id) => !pages[id]);
       await store.saveStory(m, out, removed);

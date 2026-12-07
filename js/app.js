@@ -33,7 +33,10 @@ function storyCard(s, mine) {
       h('h3', {}, m.title),
       h('p', { class: 'by' }, `by ${m.authorName || 'Anonymous'}`),
       m.description ? h('p', { class: 'desc' }, m.description) : null,
-      h('p', { class: 'stats' }, `${m.pageCount} page${m.pageCount === 1 ? '' : 's'} · ${m.endingCount} ending${m.endingCount === 1 ? '' : 's'}`)),
+      h('p', { class: 'stats' },
+        `${m.pageCount} page${m.pageCount === 1 ? '' : 's'} · ${m.endingCount} ending${m.endingCount === 1 ? '' : 's'}`,
+        m.winCount ? h('span', { class: 'stat-win', title: 'Winning endings' }, ` · 🏆 ${m.winCount}`) : null,
+        m.loseCount ? h('span', { class: 'stat-lose', title: 'Losing endings' }, ` · 💀 ${m.loseCount}`) : null)),
   );
   if (mine) {
     card.append(h('div', { class: 'card-actions' },

@@ -30,8 +30,9 @@ export function styleText(el, t) {
     transform: t.rot ? `rotate(${t.rot}deg)` : '',
     fontFamily: fontCSS(t.font), fontSize: `${t.size}px`, color: t.color, textAlign: t.align,
   });
-  el.classList.remove('bg-none', 'bg-sticky', 'bg-card');
+  el.classList.remove('bg-none', 'bg-sticky', 'bg-card', 'bg-speech', 'bg-thought');
   el.classList.add(`bg-${t.bg || 'none'}`);
+  el.dataset.type = t.type || 'body';
 }
 
 export function imageEl(o) {
@@ -223,14 +224,17 @@ export async function renderThumb(page, sizeId, width = 320) {
   }
   if (document.fonts && document.fonts.ready) await document.fonts.ready;
   for (const t of page.texts) {
-    const bold = /^\s*<(b|strong)>[\s\S]*<\/(b|strong)>\s*$/i.test(t.html) ? 'bold ' : '';
+    const bold = t.type === 'heading' || /^\s*<(b|strong)>[\s\S]*<\/(b|strong)>\s*$/i.test(t.html) ? 'bold ' : '';
     ctx.font = `${bold}${t.size}px ${fontCSS(t.font)}`;
     const pad = t.bg === 'none' ? 0 : t.size * 0.5;
     const lines = wrap(ctx, htmlToLines(t.html), t.w - pad * 2);
     const lh = t.size * 1.22;
     const hh = lines.length * lh + pad * 2;
     rotated(t, hh, (x, y) => {
-      if (t.bg !== 'none') { ctx.fillStyle = t.bg === 'sticky' ? '#fff1a6' : '#fff'; ctx.fillRect(x, y, t.w, hh); }
+      if (t.bg === 'speech' || t.bg === 'thought') {
+        ctx.fillStyle = '#fff'; ctx.strokeStyle = '#1f2430'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.roundRect(x, y, t.w, hh, t.bg === 'thought' ? hh / 2 : t.size * 0.9); ctx.fill(); ctx.stroke();
+      } else if (t.bg !== 'none') { ctx.fillStyle = t.bg === 'sticky' ? '#fff1a6' : '#fff'; ctx.fillRect(x, y, t.w, hh); }
       ctx.fillStyle = t.color;
       ctx.textBaseline = 'top';
       ctx.textAlign = t.align;

@@ -41,7 +41,37 @@ export const PAPERS = [
 ];
 export const PAPER_IDS = PAPERS.map((p) => p.id);
 
-export const TEXT_BGS = ['none', 'sticky', 'card'];
+export const TEXT_BGS = ['none', 'sticky', 'card', 'speech', 'thought'];
+
+// Ready-made kinds of text. `scale` is relative to the page size's normal text size.
+export const TEXT_TYPES = [
+  { id: 'title', label: 'Title', font: 'marker', scale: 1.8, align: 'center', bg: 'none', width: 0.84 },
+  { id: 'heading', label: 'Heading', font: 'caveat', scale: 1.4, align: 'left', bg: 'none', width: 0.8, bold: true },
+  { id: 'body', label: 'Story text', font: 'caveat', scale: 1, align: 'left', bg: 'none', width: 0.8 },
+  { id: 'speech', label: 'Speech bubble', font: 'patrick', scale: 0.9, align: 'center', bg: 'speech', width: 0.45 },
+  { id: 'thought', label: 'Thought bubble', font: 'gochi', scale: 0.9, align: 'center', bg: 'thought', width: 0.45, color: '#4a4f5c' },
+  { id: 'sticky', label: 'Sticky note', font: 'patrick', scale: 0.85, align: 'left', bg: 'sticky', width: 0.42, rot: -2 },
+  { id: 'sign', label: 'Label / sign', font: 'typewriter', scale: 0.8, align: 'center', bg: 'card', width: 0.5 },
+  { id: 'small', label: 'Small print', font: 'serif', scale: 0.62, align: 'left', bg: 'none', width: 0.7, color: '#6b6b6b' },
+];
+export const TEXT_TYPE_IDS = TEXT_TYPES.map((t) => t.id);
+
+// Quick pen sizes (the slider still allows anything from 1 to 60).
+export const PEN_SIZES = [
+  { size: 2, label: 'Fine' },
+  { size: 5, label: 'Medium' },
+  { size: 10, label: 'Thick' },
+  { size: 20, label: 'Bold' },
+  { size: 40, label: 'Huge' },
+];
+
+// What kind of ending a page with no choices is.
+export const ENDINGS = [
+  { id: 'win', icon: '🏆', label: 'Winning ending', desc: 'The reader wins!', title: 'You win!' },
+  { id: 'lose', icon: '💀', label: 'Losing ending', desc: 'Game over — try again', title: 'Game over' },
+  { id: 'end', icon: '✦', label: 'Just an ending', desc: 'A plain “The End”', title: 'The End' },
+];
+export const ENDING_IDS = ENDINGS.map((e) => e.id);
 
 export const COLORS = [
   '#1f2430', '#6b6b6b', '#ffffff', '#d9563f', '#f08a24', '#f5c518',

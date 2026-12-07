@@ -111,7 +111,7 @@ export function buildSample() {
       ],
     },
     stars: {
-      id: 'stars', title: 'Ending: the stars', paper: 'kraft',
+      id: 'stars', title: 'Ending: the stars', paper: 'kraft', ending: 'win', endingText: 'You reached the stars!',
       drawing: doodle(4, ({ wob, circle, r }) => {
         circle(620, 200, 70, { color: '#f5c518', width: 4, fill: 'rgba(245,197,24,.5)' });
         for (let i = 0; i < 14; i++) {
@@ -128,7 +128,7 @@ export function buildSample() {
       choices: [],
     },
     swim: {
-      id: 'swim', title: 'Ending: inky swim', paper: 'plain',
+      id: 'swim', title: 'Ending: inky swim', paper: 'plain', ending: 'lose', endingText: 'Oops — you turned into an ink fish.',
       drawing: doodle(5, ({ wob, circle }) => {
         wob([[200, 600], [300, 540], [420, 600], [300, 660]], { close: true, fill: 'rgba(58,110,165,.6)', color: '#1f2430', width: 4 });
         wob([[420, 600], [480, 550], [480, 650]], { close: true, fill: 'rgba(58,110,165,.6)', color: '#1f2430', width: 4 });
@@ -142,7 +142,7 @@ export function buildSample() {
       choices: [],
     },
     boat: {
-      id: 'boat', title: 'Ending: paper boat', paper: 'dots',
+      id: 'boat', title: 'Ending: paper boat', paper: 'dots', ending: 'win', endingText: 'You sailed off the edge of the page!',
       drawing: doodle(6, ({ wob, wave }) => {
         wob([[230, 640], [590, 640], [520, 720], [300, 720]], { close: true, fill: 'rgba(240,138,36,.35)', width: 4 });
         wob([[300, 640], [410, 470], [520, 640]], { close: true, fill: 'rgba(255,255,255,.9)', width: 4 });
@@ -171,6 +171,8 @@ export function buildSample() {
     pageSize: 'full',
     pageCount: order.length,
     endingCount: 3,
+    winCount: 2,
+    loseCount: 1,
   };
   return { meta, pages };
 }

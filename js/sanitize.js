@@ -1,6 +1,6 @@
 // Anyone can upload stories, so everything loaded from the database is cleaned
 // before it touches the page. Text boxes keep only basic formatting.
-import { FONT_IDS, PAPER_IDS, PAGE_SIZE_IDS, TEXT_BGS, uid } from './util.js';
+import { FONT_IDS, PAPER_IDS, PAGE_SIZE_IDS, TEXT_BGS, TEXT_TYPE_IDS, ENDING_IDS, uid } from './util.js';
 
 const KEEP = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'BR', 'DIV', 'P', 'SPAN', 'FONT', 'UL', 'OL', 'LI', 'SUB', 'SUP']);
 const DROP = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'IFRAME', 'OBJECT', 'EMBED', 'NOSCRIPT', 'TEXTAREA', 'SELECT', 'SVG', 'MATH', 'TITLE', 'HEAD', 'LINK', 'META', 'IMG', 'VIDEO', 'AUDIO', 'CANVAS', 'FORM', 'INPUT', 'BUTTON']);
@@ -66,6 +66,8 @@ export function normalizePage(p, id) {
     title: str(p.title, 80) || 'Untitled page',
     paper: PAPER_IDS.includes(p.paper) ? p.paper : 'plain',
     drawing: safeImageSrc(p.drawing) ? p.drawing : null,
+    ending: ENDING_IDS.includes(p.ending) ? p.ending : 'end',   // only used when the page has no choices
+    endingText: str(p.endingText, 80),
     images: (Array.isArray(p.images) ? p.images : [])
       .filter((i) => i && safeImageSrc(i.src))
       .slice(0, 40)
@@ -94,6 +96,7 @@ export function normalizePage(p, id) {
         color: safeColor(t.color),
         align: ['left', 'center', 'right'].includes(t.align) ? t.align : 'left',
         bg: TEXT_BGS.includes(t.bg) ? t.bg : 'none',
+        type: TEXT_TYPE_IDS.includes(t.type) ? t.type : 'body',
       })),
     choices: (Array.isArray(p.choices) ? p.choices : [])
       .filter((c) => c && typeof c === 'object')
@@ -121,5 +124,7 @@ export function normalizeMeta(m, id) {
     coverThumb: safeImageSrc(m.coverThumb) && m.coverThumb.length < 200000 ? m.coverThumb : null,
     pageCount: num(m.pageCount, 0, 1000, 0),
     endingCount: num(m.endingCount, 0, 1000, 0),
+    winCount: num(m.winCount, 0, 1000, 0),
+    loseCount: num(m.loseCount, 0, 1000, 0),
   };
 }
