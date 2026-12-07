@@ -173,13 +173,36 @@ export function buildSample() {
     endingCount: 3,
     winCount: 2,
     loseCount: 1,
+    bet: { tries: 2, coins: 10 },
+    franchiseId: 'paper-tales',
+    franchiseName: 'Paper Tales',
   };
   return { meta, pages };
 }
 
-export async function seedSampleIfNeeded(store) {
-  if (store.mode !== 'local' || localStorage.getItem('cys.seeded')) return;
+const EXAMPLE_FRANCHISE = {
+  id: 'paper-tales', name: 'Paper Tales', ownerUid: 'example', ownerName: 'Choose Your Story',
+  description: 'Adventures that happen inside folded paper. (An example franchise — start your own!)',
+};
+
+let seeding = null;
+export function seedSampleIfNeeded(store) {
+  if (store.mode !== 'local' || localStorage.getItem('cys.seeded2')) return Promise.resolve();
+  if (!seeding) seeding = seed(store).finally(() => { seeding = null; });
+  return seeding;
+}
+
+async function seed(store) {
   const { meta, pages } = buildSample();
+  // Someone who deleted the old example story doesn't want it back.
+  if (localStorage.getItem('cys.seeded') && !(await store.getStory(meta.id))) { localStorage.setItem('cys.seeded2', '1'); return; }
+  const t = Date.now() - 86400000;
+  const rows = [['franchises', { ...EXAMPLE_FRANCHISE, createdAt: t, updatedAt: t }]];
+  if (!(await store.getUser('example'))) {
+    rows.push(['users', { uid: 'example', name: 'Choose Your Story', coins: 100, won: 0, lost: 0, beaten: 0, defended: 0, createdAt: t, updatedAt: t }]);
+  }
+  await store.seed(rows);
   await store.saveStory(meta, pages, []);
   localStorage.setItem('cys.seeded', '1');
+  localStorage.setItem('cys.seeded2', '1');
 }

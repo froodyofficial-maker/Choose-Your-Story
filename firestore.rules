@@ -1,14 +1,37 @@
 rules_version = '2';
 
 // Who can do what:
-//  • Anyone can READ published stories.
-//  • Anyone (every visitor gets a silent anonymous login) can CREATE a story.
-//  • Only the person who created a story can EDIT or DELETE it, or read it while it's a draft.
-//  • You (the site owner) can always delete anything from the Firebase console.
+//  • Anyone can READ published stories, franchises and the leaderboard (users).
+//  • Anyone (every visitor gets a silent anonymous login) can CREATE a story or a franchise.
+//  • Only the person who created a story / franchise can EDIT or DELETE it, or read a story while it's a draft.
+//  • Coins can only move the way the bet rules say (see "users" and "challenges" below):
+//    nobody can give themselves coins, take more than the bet, or spend coins they don't have.
+//  • You (the site owner) can always fix or delete anything from the Firebase console.
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function userPath(u) { return /databases/$(database)/documents/users/$(u); }
+    function storyPath(s) { return /databases/$(database)/documents/stories/$(s); }
+    function chPath(s, r) { return /databases/$(database)/documents/stories/$(s)/challenges/$(r); }
+    function franchisePath(f) { return /databases/$(database)/documents/franchises/$(f); }
+    function changedOnly(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    function expired(ch) { return request.time > ch.createdAt + duration.value(3, 'd'); }
+
+    /* ───────── stories ───────── */
+
+    function validBet(b) {
+      return b == null || (b is map && b.keys().hasOnly(['tries', 'coins'])
+        && b.tries is int && b.tries >= 1 && b.tries <= 10
+        && b.coins is int && b.coins >= 1 && b.coins <= 100);
+    }
+
+    // A story can only be filed under a franchise its author owns.
+    function validFranchiseLink(d) {
+      return d.get('franchiseId', null) == null
+        || (d.franchiseId is string && get(franchisePath(d.franchiseId)).data.ownerUid == me());
+    }
 
     function validStory(d) {
       return d.title is string && d.title.size() > 0 && d.title.size() <= 120
@@ -16,32 +39,152 @@ service cloud.firestore {
         && d.authorName is string && d.authorName.size() <= 60
         && d.published is bool
         && d.pageOrder is list && d.pageOrder.size() <= 300
-        && d.updatedAt is number;
+        && d.updatedAt is number
+        && validBet(d.get('bet', null))
+        && validFranchiseLink(d);
     }
 
     match /stories/{storyId} {
       allow read: if resource.data.published == true
-                  || (signedIn() && resource.data.ownerUid == request.auth.uid);
+                  || (signedIn() && resource.data.ownerUid == me());
 
       allow create: if signedIn()
-                    && request.resource.data.ownerUid == request.auth.uid
+                    && request.resource.data.ownerUid == me()
                     && validStory(request.resource.data);
 
       allow update: if signedIn()
-                    && resource.data.ownerUid == request.auth.uid
-                    && request.resource.data.ownerUid == request.auth.uid
+                    && resource.data.ownerUid == me()
+                    && request.resource.data.ownerUid == me()
                     && validStory(request.resource.data);
 
-      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow delete: if signedIn() && resource.data.ownerUid == me();
 
       match /pages/{pageId} {
-        function story() {
-          return get(/databases/$(database)/documents/stories/$(storyId)).data;
-        }
+        function story() { return get(storyPath(storyId)).data; }
         allow read: if story().published == true
-                    || (signedIn() && story().ownerUid == request.auth.uid);
-        allow write: if signedIn() && story().ownerUid == request.auth.uid;
+                    || (signedIn() && story().ownerUid == me());
+        allow write: if signedIn() && story().ownerUid == me();
       }
+
+      // One bet per reader per story. The document id is the reader's uid.
+      match /challenges/{readerUid} {
+        function st() { return get(storyPath(storyId)).data; }
+        function d() { return request.resource.data; }
+        function coinsBefore(u) { return get(userPath(u)).data.coins; }
+        function coinsAfter(u) { return getAfter(userPath(u)).data.coins; }
+
+        allow get: if signedIn() && (readerUid == me() || resource == null || resource.data.authorUid == me());
+
+        // Taking a bet: both the reader's and the author's stake go into the pot.
+        allow create: if signedIn() && readerUid == me()
+          && st().published == true
+          && st().get('bet', null) != null
+          && st().ownerUid != me()
+          && d().keys().hasOnly(['readerUid', 'authorUid', 'storyId', 'stake', 'maxTries', 'triesUsed', 'status', 'createdAt', 'updatedAt'])
+          && d().readerUid == me()
+          && d().authorUid == st().ownerUid
+          && d().storyId == storyId
+          && d().stake == st().bet.coins
+          && d().maxTries == st().bet.tries
+          && d().triesUsed == 1
+          && d().status == 'playing'
+          && d().createdAt == request.time
+          && coinsAfter(me()) == coinsBefore(me()) - d().stake
+          && coinsAfter(d().authorUid) == coinsBefore(d().authorUid) - d().stake;
+
+        allow update: if signedIn()
+          && resource.data.status == 'playing'
+          && changedOnly(['triesUsed', 'status', 'updatedAt'])
+          && (
+            // starting the next try
+            (me() == readerUid && d().status == 'playing'
+              && d().triesUsed == resource.data.triesUsed + 1 && d().triesUsed <= resource.data.maxTries)
+            // the reader won: the pot goes to them
+            || (me() == readerUid && d().status == 'won' && d().triesUsed == resource.data.triesUsed
+              && coinsAfter(readerUid) == coinsBefore(readerUid) + 2 * resource.data.stake
+              && getAfter(userPath(resource.data.authorUid)).data.beaten == get(userPath(resource.data.authorUid)).data.beaten + 1)
+            // the reader ran out of tries (or gave up), or the author claims a bet left unfinished for 3 days
+            || (d().status == 'lost' && d().triesUsed == resource.data.triesUsed
+              && (me() == readerUid || (me() == resource.data.authorUid && expired(resource.data)))
+              && coinsAfter(resource.data.authorUid) == coinsBefore(resource.data.authorUid) + 2 * resource.data.stake
+              && getAfter(userPath(readerUid)).data.lost == get(userPath(readerUid)).data.lost + 1)
+          );
+      }
+    }
+
+    // Authors list the bets on their stories (to claim expired ones).
+    match /{path=**}/challenges/{cid} {
+      allow read: if signedIn() && (resource.data.readerUid == me() || resource.data.authorUid == me());
+    }
+
+    /* ───────── players: coins and leaderboard stats ───────── */
+
+    match /users/{uid} {
+      function d() { return request.resource.data; }
+      function validName() { return d().name is string && d().name.size() > 0 && d().name.size() <= 40; }
+
+      // Every coin move must line up with a bet changing state in the same transaction.
+      // `op` says which bet: { kind, story, reader }.
+      function coinMove() {
+        let op = d().op;
+        let p = chPath(op.story, op.reader);
+        let after = getAfter(p).data;
+        let S = after.stake;
+        let c0 = resource.data.coins;
+        let c1 = d().coins;
+        return op is map && op.story is string && op.reader is string
+          && after.storyId == op.story && after.readerUid == op.reader
+          && (
+            // taking a bet: reader and author each put in the stake (and must be able to afford it)
+            (op.kind == 'lock' && !exists(p) && me() == op.reader && after.status == 'playing'
+              && (uid == op.reader || uid == after.authorUid)
+              && c1 == c0 - S && c1 >= 0
+              && changedOnly(['coins', 'updatedAt', 'op']))
+            // reader won: reader gets the pot, author's "beaten" goes up
+            || (op.kind == 'won' && get(p).data.status == 'playing' && after.status == 'won' && me() == op.reader
+              && ((uid == op.reader && c1 == c0 + 2 * S && d().won == resource.data.won + 1
+                    && changedOnly(['coins', 'won', 'updatedAt', 'op']))
+                || (uid == after.authorUid && d().beaten == resource.data.beaten + 1
+                    && changedOnly(['beaten', 'updatedAt', 'op']))))
+            // reader lost: author gets the pot, reader's "lost" goes up
+            || (op.kind == 'lost' && get(p).data.status == 'playing' && after.status == 'lost'
+              && (me() == op.reader || (me() == after.authorUid && expired(get(p).data)))
+              && ((uid == op.reader && d().lost == resource.data.lost + 1
+                    && changedOnly(['lost', 'updatedAt', 'op']))
+                || (uid == after.authorUid && c1 == c0 + 2 * S && d().defended == resource.data.defended + 1
+                    && changedOnly(['coins', 'defended', 'updatedAt', 'op']))))
+          );
+      }
+
+      allow read: if true;
+
+      // Everybody starts with 100 coins and a clean record.
+      allow create: if signedIn() && me() == uid
+        && d().keys().hasOnly(['name', 'coins', 'won', 'lost', 'beaten', 'defended', 'createdAt', 'updatedAt'])
+        && validName()
+        && d().coins == 100 && d().won == 0 && d().lost == 0 && d().beaten == 0 && d().defended == 0;
+
+      allow update: if signedIn() && (
+        (me() == uid && changedOnly(['name', 'updatedAt']) && validName())
+        || coinMove()
+      );
+    }
+
+    /* ───────── franchises ───────── */
+
+    match /franchises/{fid} {
+      function validFranchise(d) {
+        return d.keys().hasOnly(['name', 'description', 'ownerUid', 'ownerName', 'createdAt', 'updatedAt'])
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 80
+          && d.description is string && d.description.size() <= 400
+          && d.ownerName is string && d.ownerName.size() <= 60
+          && d.updatedAt is number;
+      }
+      allow read: if true;
+      allow create: if signedIn() && request.resource.data.ownerUid == me() && validFranchise(request.resource.data);
+      allow update: if signedIn() && resource.data.ownerUid == me()
+                    && request.resource.data.ownerUid == me() && validFranchise(request.resource.data);
+      allow delete: if signedIn() && resource.data.ownerUid == me();
     }
 
     // Everything else is locked.

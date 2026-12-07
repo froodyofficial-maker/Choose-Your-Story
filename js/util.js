@@ -73,6 +73,12 @@ export const ENDINGS = [
 ];
 export const ENDING_IDS = ENDINGS.map((e) => e.id);
 
+// Coins & bets
+export const START_COINS = 100;
+export const BET_LIMITS = { tries: 10, coins: 100 };
+export const BET_EXPIRY_DAYS = 3; // an unfinished bet goes to the author after this long
+export const coins = (n) => `${n} coin${Math.abs(n) === 1 ? '' : 's'}`;
+
 export const COLORS = [
   '#1f2430', '#6b6b6b', '#ffffff', '#d9563f', '#f08a24', '#f5c518',
   '#3c9d5d', '#2a9d8f', '#3a6ea5', '#7d4fb3', '#e46aa6', '#8b5a2b',
@@ -155,6 +161,41 @@ export function confirmDialog(message, { title = 'Are you sure?', okText = 'OK',
     });
     document.body.append(dlg);
     dlg.showModal();
+  });
+}
+
+/** Small form in a modal. Resolves to { name: value, … } or null if cancelled. */
+export function formDialog({ title, text, fields, okText = 'Save', danger }) {
+  return new Promise((resolve) => {
+    const inputs = {};
+    const dlg = h('dialog', { class: 'dlg' },
+      h('form', { method: 'dialog' },
+        h('h3', {}, title),
+        text ? h('p', {}, text) : null,
+        fields.map((f) => {
+          const el = f.type === 'textarea'
+            ? h('textarea', { class: 'input', rows: 3, maxlength: f.max || 400, placeholder: f.placeholder || '' })
+            : h('input', { class: 'input', type: 'text', maxlength: f.max || 80, placeholder: f.placeholder || '', required: !!f.required });
+          el.value = f.value || '';
+          inputs[f.name] = el;
+          return h('label', { class: 'field' }, h('span', {}, f.label), el);
+        }),
+        h('div', { class: 'dlg-actions' },
+          h('button', { value: 'cancel', class: 'btn ghost', formnovalidate: true }, 'Cancel'),
+          h('button', { value: 'ok', class: `btn ${danger ? 'danger' : 'primary'}` }, okText),
+        ),
+      ),
+    );
+    dlg.addEventListener('close', () => {
+      const out = {};
+      for (const [k, el] of Object.entries(inputs)) out[k] = el.value.trim();
+      resolve(dlg.returnValue === 'ok' ? out : null);
+      dlg.remove();
+    });
+    document.body.append(dlg);
+    dlg.showModal();
+    const first = Object.values(inputs)[0];
+    if (first) first.focus();
   });
 }
 

@@ -15,3 +15,7 @@ export const firebaseConfig = {
   messagingSenderId: 'YOUR_SENDER_ID',
   appId: 'YOUR_APP_ID',
 };
+
+// Optional: set to true to test against the local Firebase emulators
+// (`firebase emulators:start`) instead of your real database.
+export const useEmulators = false;

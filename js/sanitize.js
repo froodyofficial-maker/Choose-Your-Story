@@ -1,6 +1,6 @@
 // Anyone can upload stories, so everything loaded from the database is cleaned
 // before it touches the page. Text boxes keep only basic formatting.
-import { FONT_IDS, PAPER_IDS, PAGE_SIZE_IDS, TEXT_BGS, TEXT_TYPE_IDS, ENDING_IDS, uid } from './util.js';
+import { FONT_IDS, PAPER_IDS, PAGE_SIZE_IDS, TEXT_BGS, TEXT_TYPE_IDS, ENDING_IDS, BET_LIMITS, START_COINS, uid } from './util.js';
 
 const KEEP = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'BR', 'DIV', 'P', 'SPAN', 'FONT', 'UL', 'OL', 'LI', 'SUB', 'SUP']);
 const DROP = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'IFRAME', 'OBJECT', 'EMBED', 'NOSCRIPT', 'TEXTAREA', 'SELECT', 'SVG', 'MATH', 'TITLE', 'HEAD', 'LINK', 'META', 'IMG', 'VIDEO', 'AUDIO', 'CANVAS', 'FORM', 'INPUT', 'BUTTON']);
@@ -126,5 +126,41 @@ export function normalizeMeta(m, id) {
     endingCount: num(m.endingCount, 0, 1000, 0),
     winCount: num(m.winCount, 0, 1000, 0),
     loseCount: num(m.loseCount, 0, 1000, 0),
+    bet: normalizeBet(m.bet),
+    franchiseId: typeof m.franchiseId === 'string' && /^[\w-]{1,60}$/.test(m.franchiseId) ? m.franchiseId : null,
+    franchiseName: str(m.franchiseName, 80),
+  };
+}
+
+/** A story's bet: "beat it in `tries` tries or fewer and take `coins` coins from the author". */
+export function normalizeBet(b) {
+  if (!b || typeof b !== 'object') return null;
+  const tries = Math.round(num(b.tries, 1, BET_LIMITS.tries, 0));
+  const coins = Math.round(num(b.coins, 1, BET_LIMITS.coins, 0));
+  return tries && coins ? { tries, coins } : null;
+}
+
+export function normalizeUser(u, id) {
+  u = u && typeof u === 'object' ? u : {};
+  const n = (v) => Math.round(num(v, 0, 1e9, 0));
+  return {
+    uid: str(u.uid || id, 128),
+    name: str(u.name, 40) || 'Player',
+    coins: Math.round(num(u.coins, -1e9, 1e9, START_COINS)),
+    won: n(u.won), lost: n(u.lost), beaten: n(u.beaten), defended: n(u.defended),
+    virtual: !!u.virtual,
+  };
+}
+
+export function normalizeFranchise(f, id) {
+  f = f && typeof f === 'object' ? f : {};
+  return {
+    id: idStr(f.id || id),
+    name: str(f.name, 80) || 'Untitled franchise',
+    description: str(f.description, 400),
+    ownerUid: str(f.ownerUid, 128),
+    ownerName: str(f.ownerName, 60),
+    createdAt: num(f.createdAt, 0, 1e14, 0),
+    updatedAt: num(f.updatedAt, 0, 1e14, 0),
   };
 }

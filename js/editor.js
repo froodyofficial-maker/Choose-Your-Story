@@ -1,9 +1,9 @@
 // The story maker: drawing tools, text boxes, pictures, pages and choices.
 import {
-  h, $, $$, uid as rid, toast, confirmDialog, alertDialog, clamp, escapeHTML, loadImage, encodeCanvas,
+  h, $, $$, uid as rid, toast, confirmDialog, alertDialog, formDialog, clamp, coins, BET_LIMITS, escapeHTML, loadImage, encodeCanvas,
   FONTS, PAPERS, COLORS, PAGE_SIZES, DEFAULT_PAGE_SIZE, pageSize, COVER_ID, TEXT_TYPES, PEN_SIZES, ENDINGS,
 } from './util.js';
-import { normalizePage, normalizeMeta } from './sanitize.js';
+import { normalizePage, normalizeMeta, normalizeBet } from './sanitize.js';
 import { paperClass, imageEl, textEl, styleImage, styleText, sizeSheet, renderThumb } from './paper.js';
 import { getStore, explainError } from './store.js';
 import { mountReader } from './reader.js';
@@ -40,7 +40,7 @@ const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 
 const isField = (el) => !!(el && el.closest && el.closest('input, textarea, select, [contenteditable="true"]'));
 
-export async function mountEditor(root, storyId) {
+export async function mountEditor(root, storyId, { franchiseId: presetFranchise = null } = {}) {
   const store = await getStore();
 
   /* ───────────── load / create ───────────── */
@@ -67,7 +67,7 @@ export async function mountEditor(root, storyId) {
     meta = normalizeMeta({
       id: rid(), title: '', authorName: localStorage.getItem('cys.author') || '', ownerUid: store.uid,
       startPageId: first.id, pageOrder: [first.id], published: false, createdAt: Date.now(),
-      pageSize: DEFAULT_PAGE_SIZE,
+      pageSize: DEFAULT_PAGE_SIZE, franchiseId: presetFranchise,
     });
     meta.title = '';
     pages = { [first.id]: first };
@@ -122,6 +122,18 @@ export async function mountEditor(root, storyId) {
     PAGE_SIZES.map((z) => h('option', { value: z.id }, z.label)));
   sizeSel.value = meta.pageSize;
   const coverSlot = h('div', { class: 'cover-slot' });
+
+  // Franchise + bet
+  const franSel = h('select', { class: 'input' });
+  const betChk = h('input', { type: 'checkbox' });
+  betChk.checked = !!meta.bet;
+  const triesIn = h('input', { class: 'input', type: 'number', min: 1, max: BET_LIMITS.tries, step: 1, value: meta.bet ? meta.bet.tries : 2, 'aria-label': 'Tries' });
+  const coinsIn = h('input', { class: 'input', type: 'number', min: 1, max: BET_LIMITS.coins, step: 1, value: meta.bet ? meta.bet.coins : 5, 'aria-label': 'Coins' });
+  const betHint = h('p', { class: 'hint bet-hint' });
+  const betFields = h('div', { class: 'bet-fields' },
+    h('label', {}, triesIn, h('span', {}, 'tries')),
+    h('span', { class: 'bet-eq' }, '='),
+    h('label', {}, coinsIn, h('span', {}, '🪙 coins')));
   const pageList = h('ol', { class: 'page-list' });
   const statusPill = h('span', { class: 'pill' });
 
@@ -133,6 +145,14 @@ export async function mountEditor(root, storyId) {
       h('label', { class: 'field' }, h('span', {}, 'Description'), descIn),
       h('label', { class: 'field' }, h('span', {}, 'Page size'), sizeSel),
       h('p', { class: 'hint size-hint' }, 'How big each page is. Fold a sheet in half twice and each square is one page — that\'s the classic size.'),
+      h('label', { class: 'field' }, h('span', {}, 'Franchise'), franSel),
+      h('p', { class: 'hint' }, 'Part of a series? File it under one of your franchises.'),
+    ),
+    h('details', { class: 'side-box bet-box', open: true },
+      h('summary', {}, 'Bet 🎲'),
+      h('label', { class: 'check' }, betChk, ' Bet that readers can\'t beat it'),
+      betFields,
+      betHint,
     ),
     h('details', { class: 'side-box', open: true },
       h('summary', {}, 'Pages'),
@@ -265,6 +285,82 @@ export async function mountEditor(root, storyId) {
   titleIn.addEventListener('input', () => { meta.title = titleIn.value; markMeta(); });
   authorIn.addEventListener('input', () => { meta.authorName = authorIn.value; markMeta(); });
   descIn.addEventListener('input', () => { meta.description = descIn.value; markMeta(); });
+
+  /* ───────────── franchise ───────────── */
+  let myFrans = [];
+  function renderFranSel() {
+    franSel.replaceChildren(
+      h('option', { value: '' }, '— None —'),
+      ...myFrans.map((f) => h('option', { value: f.id }, f.name)),
+      h('option', { value: '__new' }, '+ New franchise…'));
+    franSel.value = meta.franchiseId && myFrans.some((f) => f.id === meta.franchiseId) ? meta.franchiseId : '';
+  }
+  store.listMyFranchises().then((list) => {
+    myFrans = list;
+    const f = myFrans.find((x) => x.id === meta.franchiseId);
+    if (meta.franchiseId && !f) { meta.franchiseId = null; meta.franchiseName = ''; } // franchise was deleted
+    else if (f && f.name !== meta.franchiseName) meta.franchiseName = f.name;
+    renderFranSel();
+  }).catch((e) => { console.warn('Could not load franchises', e); renderFranSel(); });
+  renderFranSel();
+  franSel.addEventListener('change', async () => {
+    if (franSel.value === '__new') {
+      const out = await formDialog({
+        title: 'Start a franchise',
+        text: 'A franchise is a series of stories that belong together — a world, a hero, a saga.',
+        fields: [
+          { name: 'name', label: 'Name', max: 80, required: true, placeholder: 'e.g. The Paper Woods saga' },
+          { name: 'description', label: 'What is it about?', type: 'textarea', max: 400 },
+        ],
+        okText: 'Create franchise',
+      });
+      if (out && out.name) {
+        const now = Date.now();
+        const f = { id: rid(), name: out.name.slice(0, 80), description: out.description.slice(0, 400), ownerUid: store.uid, ownerName: (meta.authorName || localStorage.getItem('cys.author') || '').trim().slice(0, 60), createdAt: now, updatedAt: now };
+        try {
+          await store.saveFranchise(f);
+          myFrans.unshift(f);
+          meta.franchiseId = f.id;
+          meta.franchiseName = f.name;
+          markMeta();
+          toast(`"${f.name}" created 📚`, 'ok');
+        } catch (e) { toast(explainError(e), 'error', 7000); }
+      }
+      renderFranSel();
+      return;
+    }
+    const f = myFrans.find((x) => x.id === franSel.value);
+    meta.franchiseId = f ? f.id : null;
+    meta.franchiseName = f ? f.name : '';
+    markMeta();
+  });
+
+  /* ───────────── bet ───────────── */
+  let myCoins = null;
+  store.me().then((u) => { myCoins = u.coins; renderBetHint(); }).catch(() => {});
+  function readBet() {
+    meta.bet = betChk.checked ? normalizeBet({ tries: Math.round(+triesIn.value), coins: Math.round(+coinsIn.value) }) : null;
+  }
+  function renderBetHint() {
+    triesIn.disabled = coinsIn.disabled = !betChk.checked;
+    betFields.classList.toggle('off', !betChk.checked);
+    const b = meta.bet;
+    const tw = (n) => `${n} ${n === 1 ? 'try' : 'tries'}`;
+    betHint.replaceChildren(...(b
+      ? [`Readers who reach a 🏆 winning ending within ${tw(b.tries)} take ${coins(b.coins)} from you. If they run out of tries, you take ${coins(b.coins)} of theirs.`,
+        myCoins != null ? h('span', { class: myCoins < b.coins ? 'bet-low' : '' }, ` You have ${myCoins} 🪙${myCoins < b.coins ? ' — not enough to cover it, so nobody can take the bet yet.' : '.'}`) : null]
+      : ['Put coins on it! Say how many tries readers get and how many coins you bet. Everybody starts with 100.']));
+  }
+  betChk.addEventListener('change', () => { readBet(); renderBetHint(); markMeta(); });
+  for (const el of [triesIn, coinsIn]) {
+    el.addEventListener('input', () => { readBet(); renderBetHint(); markMeta(); });
+    el.addEventListener('change', () => {
+      const max = el === triesIn ? BET_LIMITS.tries : BET_LIMITS.coins;
+      el.value = clamp(Math.round(+el.value) || 1, 1, max);
+      readBet(); renderBetHint();
+    });
+  }
+  renderBetHint();
   pageTitleIn.addEventListener('input', () => { page().title = pageTitleIn.value; markPage(); renderPageList(); renderChoices(true); });
 
   function markMeta() { dirty = true; updateStatus(); }
@@ -1283,6 +1379,8 @@ export async function mountEditor(root, storyId) {
     const seen = reachable();
     meta.pageOrder.forEach((id, i) => { if (!seen.has(id)) warnings.push(`Page ${i + 1} "${pages[id].title}" can't be reached from the start page.`); });
     if (!meta.pageOrder.some((id) => !pages[id].choices.length)) warnings.push('There is no ending page (a page with no choices).');
+    if (meta.bet && !meta.pageOrder.some((id) => !pages[id].choices.length && pages[id].ending === 'win' && seen.has(id)))
+      errors.push('Your story has a bet 🎲 but no reachable 🏆 winning ending, so nobody could ever win. Mark an ending as "Winning ending", or turn the bet off.');
     return { errors, warnings };
   }
 
@@ -1335,7 +1433,17 @@ export async function mountEditor(root, storyId) {
         endingCount: meta.pageOrder.filter((id) => !pages[id].choices.length).length,
         winCount: meta.pageOrder.filter((id) => !pages[id].choices.length && pages[id].ending === 'win').length,
         loseCount: meta.pageOrder.filter((id) => !pages[id].choices.length && pages[id].ending === 'lose').length,
+        bet: meta.bet || null,
+        franchiseId: meta.franchiseId || null,
+        franchiseName: meta.franchiseId ? (meta.franchiseName || '').slice(0, 80) : '',
       };
+      if (m.authorName) localStorage.setItem('cys.author', m.authorName);
+      if (m.bet) {
+        // the author needs a coin wallet for readers to bet against
+        const me = await store.ensureMe(m.authorName || undefined);
+        myCoins = me.coins;
+        if (m.authorName && /^Player [A-Z0-9]{4}$/.test(me.name)) await store.setMyName(m.authorName).catch(() => {});
+      }
       const removed = [...savedPageIds].filter((id) => !pages[id]);
       await store.saveStory(m, out, removed);
       Object.assign(meta, m);
@@ -1345,6 +1453,9 @@ export async function mountEditor(root, storyId) {
       if (m.authorName) localStorage.setItem('cys.author', m.authorName);
       if (location.hash !== `#/edit/${meta.id}`) history.replaceState(null, '', `#/edit/${meta.id}`);
       toast(publish === true ? 'Published! Everyone can read it now 🎉' : publish === false ? 'Unpublished — only you can see it' : 'Saved ✓', 'ok');
+      if (publish === true && m.bet && myCoins != null && myCoins < m.bet.coins)
+        toast(`Heads up: your bet is ${coins(m.bet.coins)} but you only have ${myCoins}, so readers can't take it yet.`, 'error', 7000);
+      renderBetHint();
       return true;
     } catch (err) {
       console.error(err);

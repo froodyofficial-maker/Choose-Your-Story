@@ -1,7 +1,9 @@
 # Connecting Choose Your Story to Firebase
 
 Without Firebase, the site runs in **demo mode**: everything works, but stories are saved only in the browser that made them.
-After you connect Firebase, **anyone can publish a story and everyone can read it**.
+After you connect Firebase, **anyone can publish a story and everyone can read it**, and coins, bets, franchises and the leaderboard are shared by everybody.
+
+> **Already connected?** After updating the code, publish the new `firestore.rules` again (step 4) and add the new index (step 5). Without the new rules, coins, bets and franchises are refused with *"Firestore refused the request"*. That's the only extra setup they need.
 
 The whole thing fits in Firebase's free **Spark** plan. You don't need a credit card, because pictures and drawings are stored inside the database rather than in Cloud Storage.
 
@@ -49,20 +51,27 @@ The rules allow these actions:
 
 | Who | Can do |
 | --- | --- |
-| Anyone | Read published stories |
-| Any visitor | Create a new story |
-| The story's author | Edit, unpublish or delete it, and see their own drafts |
-| You (the owner) | Delete anything from the Firebase console |
+| Anyone | Read published stories, franchises and the leaderboard |
+| Any visitor | Create a story or a franchise, and get a wallet with exactly 100 coins |
+| The story's author | Edit, unpublish or delete it, see their own drafts, and file it under **their own** franchises |
+| Readers | Take a story's bet once, use up tries, and settle it as won or lost |
+| Authors | Collect the pot of a bet a reader abandoned for 3 days |
+| You (the owner) | Change or delete anything from the Firebase console |
+
+Coins can only move the way a bet says. Every change to someone's coins must match a bet changing state in the same transaction. Nobody can give themselves coins, take more than the stake, bet coins they don't have, or settle a bet twice.
 
 ## 5. (Recommended) Add the indexes
 
-The story list is sorted newest-first. That needs two small indexes. Without them the site still works (it sorts in the browser and prints a warning in the console), but the indexes make it faster.
+The story list is sorted newest-first, and authors look up bets readers abandoned. That needs three small indexes. Without the first two the site still works (it sorts in the browser and prints a warning in the console). Without the third, abandoned bets aren't collected.
 
 The easy way is with the Firebase CLI (step 6), which runs `firebase deploy --only firestore`.
-To add them by hand, open **Firestore → Indexes → Composite → Create index** and make these two:
+To add them by hand, open **Firestore → Indexes → Composite → Create index** and make these three:
 
 * Collection `stories`: `published` Ascending, `updatedAt` Descending
 * Collection `stories`: `ownerUid` Ascending, `updatedAt` Descending
+* Collection **group** `challenges`: `authorUid` Ascending, `status` Ascending. Set **Query scope** to **Collection group**.
+
+You can also wait: the first time the site needs an index, the browser console shows an error with a link that creates it for you.
 
 ## 6. Put the website online
 
@@ -117,6 +126,12 @@ python3 -m http.server 8000
 
 Then open the address it prints. `localhost` is already an authorized domain in Firebase.
 
+To try everything without touching your real database, use the Firebase emulators. Set `useEmulators = true` in `js/firebase-config.js` and run:
+
+```bash
+firebase emulators:start --only firestore,auth
+```
+
 ## 7. Check that it works
 
 Open the site. The badge at the top right should say **Live** instead of **Demo mode**. Make a story, click **Publish**, then open the site in another browser or on your phone. The story is there.
@@ -133,11 +148,21 @@ The site turns the most common Firebase errors into plain-English messages. Here
 | *Firestore refused the request* | Paste and **Publish** `firestore.rules` (step 4) |
 | *This website address is not allowed* | Add your domain under Authentication → Settings → Authorized domains |
 | *The apiKey … is wrong* | Copy the config again (step 2) |
+| *… doesn't have N coins left to cover this bet* | The author spent or lost their coins. Readers can take the bet again once the author wins some back. |
+| Coins, bets or franchises fail but stories work | You're using the old rules. Publish the new `firestore.rules` (step 4). |
 | *The page "…" has too much on it* | Each page can hold about 1 MB. The site shrinks pictures automatically, but a page packed with photos can still be too big. Spread them over more pages. |
 
 ## Moderating
 
-Anyone can publish, so keep an eye on what goes up. To remove a story, open **Firestore Database → Data → stories**, find it (the title is in the document), and delete the document along with its `pages` sub-collection.
+Anyone can publish, so keep an eye on what goes up. To remove a story, open **Firestore Database → Data → stories**, find it (the title is in the document), and delete the document along with its `pages` sub-collection. Franchises are in `franchises`, and players' names and coins are in `users`. You can rename a player or fix their coins there.
+
+## About coins: please read
+
+The rules make sure coins are only ever moved the way a bet allows: no minting, no overdrafts, no double payouts. But winning is reported by the reader's own browser. The site has no server checking which ending they really reached. So a determined cheater with developer tools could claim a win on a story they took a bet on. The most they can take is that one bet's stake, and only once per story.
+
+Also, accounts are anonymous: clearing the browser or switching devices gives a new player with a fresh 100 coins.
+
+That's fine for a fun leaderboard among friends. Making it cheat-proof would need a server (Firebase Cloud Functions, which requires the paid Blaze plan) to replay each reader's choices and check the ending, plus real sign-in (Google, email…) instead of anonymous accounts.
 
 ## How the data is stored
 
@@ -145,6 +170,11 @@ Anyone can publish, so keep an eye on what goes up. To remove a story, open **Fi
 stories/{storyId}                 title, description, authorName, ownerUid,
                                   startPageId, pageOrder, published, timestamps…
 stories/{storyId}/pages/{pageId}  title, paper, drawing (image), images[], texts[], choices[]
+stories/{storyId}/challenges/{uid} one reader's bet: stake, maxTries, triesUsed, status (playing / won / lost)
+users/{uid}                       name, coins, won, lost, beaten, defended
+franchises/{id}                   name, description, ownerUid, ownerName
 ```
+
+A story's bet lives on the story document as `bet: { tries, coins }`, and its franchise as `franchiseId` and `franchiseName`.
 
 Each page's drawing and pictures are compressed WebP or PNG images stored inline (about 1 MB maximum per page). Text-box formatting is cleaned before it is displayed, so nobody can sneak scripts into a story.
