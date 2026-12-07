@@ -1,0 +1,52 @@
+rules_version = '2';
+
+// Who can do what:
+//  • Anyone can READ published stories.
+//  • Anyone (every visitor gets a silent anonymous login) can CREATE a story.
+//  • Only the person who created a story can EDIT or DELETE it, or read it while it's a draft.
+//  • You (the site owner) can always delete anything from the Firebase console.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+
+    function validStory(d) {
+      return d.title is string && d.title.size() > 0 && d.title.size() <= 120
+        && d.description is string && d.description.size() <= 600
+        && d.authorName is string && d.authorName.size() <= 60
+        && d.published is bool
+        && d.pageOrder is list && d.pageOrder.size() <= 300
+        && d.updatedAt is number;
+    }
+
+    match /stories/{storyId} {
+      allow read: if resource.data.published == true
+                  || (signedIn() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if signedIn()
+                    && request.resource.data.ownerUid == request.auth.uid
+                    && validStory(request.resource.data);
+
+      allow update: if signedIn()
+                    && resource.data.ownerUid == request.auth.uid
+                    && request.resource.data.ownerUid == request.auth.uid
+                    && validStory(request.resource.data);
+
+      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+
+      match /pages/{pageId} {
+        function story() {
+          return get(/databases/$(database)/documents/stories/$(storyId)).data;
+        }
+        allow read: if story().published == true
+                    || (signedIn() && story().ownerUid == request.auth.uid);
+        allow write: if signedIn() && story().ownerUid == request.auth.uid;
+      }
+    }
+
+    // Everything else is locked.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
